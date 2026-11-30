@@ -135,7 +135,7 @@ RSpec.describe 'Api::V1::Inboxes abort hub connection', type: :request do
         # ApplicationController's around_action before Api::BaseController's
         # rescue_from can render 403 — the same pre-existing status-semantics
         # quirk asserted in inboxes_spec.rb. What matters here is the denial.
-        expect(response).to have_http_status(:unauthorized)
+        expect(response).to have_http_status(:forbidden)
         expect(response).not_to have_http_status(:ok)
         expect(Inbox.exists?(inbox.id)).to be(true)
       end

@@ -197,7 +197,7 @@ RSpec.describe 'Api::V1::PurchaseWebhooks', type: :request do
       get '/api/v1/purchase_webhooks/url',
           params: { provider: 'cakto', pipeline_id: private_pipeline.id }, headers: bearer
 
-      expect(response).to have_http_status(:unauthorized)
+      expect(response).to have_http_status(:forbidden)
     end
 
     it 'mints for the owner of that same private pipeline' do

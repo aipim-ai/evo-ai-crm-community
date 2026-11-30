@@ -13,8 +13,11 @@ module RequestExceptionHandler
     log_handled_error(e)
     render_not_found_error('Resource could not be found')
   rescue Pundit::NotAuthorizedError => e
+    # A permission denial is 403, never 401: the SPA reads 401 as a dead
+    # session and logs the user out, so an agent who clicked something they
+    # may not do (complete another user's task) was thrown to the login page.
     log_handled_error(e)
-    render_unauthorized('You are not authorized to do this action')
+    render_forbidden('You are not authorized to do this action')
   rescue ActionController::ParameterMissing => e
     log_handled_error(e)
     render_could_not_create_error(e.message)
@@ -28,6 +31,14 @@ module RequestExceptionHandler
       error_response(ApiErrorCodes::UNAUTHORIZED, message, status: :unauthorized)
     else
     render json: { error: message }, status: :unauthorized
+    end
+  end
+
+  def render_forbidden(message)
+    if respond_to?(:error_response)
+      error_response(ApiErrorCodes::FORBIDDEN, message, status: :forbidden)
+    else
+      render json: { error: message }, status: :forbidden
     end
   end
 
