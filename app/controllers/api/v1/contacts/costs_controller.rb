@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
 # Costs sent to a contact (the "Costs sent" tab). Same permissions as notes:
-# reading the contact lets you see them, updating it lets you log or fix one.
+# reading the contact lets you see them, updating it lets you log or fix one,
+# and an assigned contact only takes writes from its assignees and admins.
 class Api::V1::Contacts::CostsController < Api::V1::Contacts::BaseController
+  include ContactAssignmentGuard
+
   require_permissions({
     index: 'contacts.read',
     create: 'contacts.update',
@@ -14,6 +17,7 @@ class Api::V1::Contacts::CostsController < Api::V1::Contacts::BaseController
 
   wrap_parameters :cost, include: PERMITTED, format: [:json]
   before_action :cost, only: [:update, :destroy]
+  before_action :ensure_contact_writable!, only: [:create, :update, :destroy]
 
   def index
     costs = @contact.costs.latest.includes(:user)

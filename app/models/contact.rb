@@ -66,6 +66,8 @@ class Contact < ApplicationRecord
   has_many :messages, as: :sender, dependent: :destroy_async
   has_many :notes, dependent: :destroy_async
   has_many :costs, class_name: 'ContactCost', dependent: :delete_all
+  has_many :contact_assignees, dependent: :delete_all
+  has_many :assignees, through: :contact_assignees, source: :user
   has_many :pipeline_items, dependent: :destroy_async
 
   has_many :contact_companies, dependent: :destroy
