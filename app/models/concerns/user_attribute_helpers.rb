@@ -27,6 +27,12 @@ module UserAttributeHelpers
     Current.evo_role_key.in?(%w[super_admin account_owner administrator admin])
   end
 
+  # Account owners (and the installation owner) oversee the whole team: they
+  # see every agent's contact updates of the day.
+  def account_owner?
+    Current.evo_role_key.in?(%w[super_admin account_owner])
+  end
+
   def agent?
     !administrator?
   end

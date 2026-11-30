@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_11_22_120000) do
+ActiveRecord::Schema[7.1].define(version: 2026_11_30_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_stat_statements"
   enable_extension "pg_trgm"
@@ -364,6 +364,16 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_22_120000) do
     t.index ["website_token"], name: "index_chat_pages_on_website_token"
     t.check_constraint "slug::text <> ''::text", name: "chat_pages_slug_not_empty"
     t.check_constraint "website_token::text <> ''::text", name: "chat_pages_website_token_not_empty"
+  end
+
+  create_table "contact_assignees", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "contact_id", null: false
+    t.uuid "user_id", null: false
+    t.uuid "assigned_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["contact_id", "user_id"], name: "index_contact_assignees_on_contact_id_and_user_id", unique: true
+    t.index ["user_id"], name: "index_contact_assignees_on_user_id"
   end
 
   create_table "contact_companies", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -824,6 +834,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_22_120000) do
     t.datetime "occurred_at", null: false
     t.index ["contact_id", "occurred_at"], name: "index_notes_on_contact_id_and_occurred_at"
     t.index ["contact_id"], name: "index_notes_on_contact_id"
+    t.index ["created_at"], name: "index_notes_on_created_at"
     t.index ["user_id"], name: "index_notes_on_user_id"
   end
 
@@ -1406,6 +1417,9 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_22_120000) do
   add_foreign_key "agent_bot_inboxes", "agent_bots", column: "facebook_comment_agent_bot_id", on_delete: :nullify
   add_foreign_key "ai_agent_products", "products", on_delete: :cascade
   add_foreign_key "automation_rule_runs", "automation_rules", on_delete: :cascade
+  add_foreign_key "contact_assignees", "contacts", on_delete: :cascade
+  add_foreign_key "contact_assignees", "users", column: "assigned_by_id", on_delete: :nullify
+  add_foreign_key "contact_assignees", "users", on_delete: :cascade
   add_foreign_key "contact_companies", "contacts"
   add_foreign_key "contact_companies", "contacts", column: "company_id"
   add_foreign_key "contact_costs", "contacts", on_delete: :cascade

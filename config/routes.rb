@@ -212,6 +212,8 @@ Rails.application.routes.draw do
         delete :avatar, on: :member
       end
 
+      # Before resources :contacts so 'updates' is not read as a contact id.
+      get 'contacts/updates', to: 'contact_updates#index'
       resources :contacts, only: [:index, :show, :update, :create, :destroy], controller: 'contacts' do
         collection do
           get :active
@@ -236,6 +238,7 @@ Rails.application.routes.draw do
           resources :notes
           resources :tasks, only: [:index]
           resources :costs, only: [:index, :create, :update, :destroy]
+          resource :assignees, only: [:show, :update]
         end
       end
 

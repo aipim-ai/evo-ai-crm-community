@@ -1,4 +1,9 @@
+# History entries of a contact. Each entry belongs to the user who wrote it:
+# only its author (or an admin) can edit or delete it, and while the contact
+# has assignees only they (and admins) can write (ContactAssignmentGuard).
 class Api::V1::Contacts::NotesController < Api::V1::Contacts::BaseController
+  include ContactAssignmentGuard
+
   require_permissions({
     index: 'contacts.read',
     show: 'contacts.read',
@@ -8,6 +13,8 @@ class Api::V1::Contacts::NotesController < Api::V1::Contacts::BaseController
   })
 
   before_action :note, except: [:index, :create]
+  before_action :ensure_contact_writable!, only: [:create, :update, :destroy]
+  before_action :ensure_author!, only: [:update, :destroy]
 
   def index
     notes = @contact.notes.latest.includes(:user)
@@ -24,7 +31,7 @@ class Api::V1::Contacts::NotesController < Api::V1::Contacts::BaseController
   end
 
   def update
-    @note.update!(note_params)
+    @note.update!(note_params.except(:user_id))
     success_response(data: note_json(@note))
   end
 
@@ -40,6 +47,15 @@ class Api::V1::Contacts::NotesController < Api::V1::Contacts::BaseController
       only: %i[id content kind occurred_at created_at updated_at contact_id user_id],
       include: { user: { only: %i[id name email] } }
     )
+  end
+
+  # Entries from before authorship was recorded (no user) stay editable.
+  def ensure_author!
+    user = Current.user
+    return if user.nil? || user.administrator? || @note.user_id.nil? || @note.user_id == user.id
+
+    error_response(ApiErrorCodes::FORBIDDEN, 'Only the author can change this entry',
+                   details: { reason: 'not_author' }, status: :forbidden)
   end
 
   def note
