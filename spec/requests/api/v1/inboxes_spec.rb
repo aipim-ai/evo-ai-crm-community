@@ -150,7 +150,7 @@ RSpec.describe 'Api::V1::Inboxes inbox scoping', type: :request do
         # bug, never exercised for inboxes until show? actually denied. Follow-up:
         # reconcile the two Pundit handlers to return 403. The assertion here is
         # that access IS denied for a non-assigned inbox.
-        expect(response).to have_http_status(:unauthorized)
+        expect(response).to have_http_status(:forbidden)
         expect(response).not_to have_http_status(:ok)
       end
     end
