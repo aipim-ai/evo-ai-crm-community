@@ -75,6 +75,39 @@ RSpec.describe 'Pipeline stage automation, end to end', type: :request do
   def automation_rules = response.parsed_body.dig('data', 'automation_rules')
   def details = response.parsed_body.dig('error', 'details')
 
+  describe 'copying on stage entry' do
+    let(:target) { Pipeline.create!(name: 'Projects', created_by: owner) }
+    let(:needs) { target.pipeline_stages.create!(name: 'Needs', position: 1) }
+    let(:copy_rule) do
+      { trigger: 'stage_entered', action: 'copy_to_pipeline', action_value: "#{target.id}:#{needs.id}" }
+    end
+
+    it 'persists the rule alongside existing rules and copies a contact when moved' do
+      initial = pipeline.pipeline_stages.create!(name: 'Start', position: 1)
+      identified = pipeline.pipeline_stages.create!(name: 'Identified', position: 2)
+      update_stage(identified, automation_rules: { rules: [label_rule, copy_rule] })
+      expect(response).to have_http_status(:ok)
+      expect(identified.reload.automation_rules['rules'].last).to include(copy_rule.stringify_keys)
+
+      contact = Contact.create!(name: 'TESTE', email: 'copy@example.com')
+      card = pipeline.pipeline_items.create!(contact: contact, pipeline_stage: initial, entered_at: Time.current)
+      patch "/api/v1/pipelines/#{pipeline.id}/pipeline_items/#{card.id}",
+            params: { pipeline_stage_id: identified.id, notes: 'TESTE', custom_fields: { company: 'JT&F' } },
+            headers: headers, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(target.pipeline_items.sole).to have_attributes(copy_source_id: card.id, notes: 'TESTE',
+                                                           custom_fields: { 'company' => 'JT&F' })
+    end
+
+    it 'rejects incompatible triggers and incomplete or duplicate destinations' do
+      [[copy_rule.merge(trigger: 'label_added')], [copy_rule.merge(action_value: target.id)],
+       [copy_rule, copy_rule], [copy_rule.merge(action: 'move_to_pipeline')]].each do |rules|
+        create_stage(name: 'Invalid', automation_rules: { rules: rules })
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+    end
+  end
+
   describe 'the flow an operator performs building a funnel' do
     it 'carries the description and the rules across a whole edit session' do
       create_stage(name: 'Lead', color: '#60A5FA',

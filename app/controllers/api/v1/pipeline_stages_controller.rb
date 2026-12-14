@@ -242,6 +242,9 @@ class Api::V1::PipelineStagesController < Api::V1::BaseController
     # on them — a 500 out of the guard whose whole job is to answer 422.
     return details << 'automation_rules.rules must be an array' if ar.key?('rules') && !ar['rules'].is_a?(Array)
 
+    if Array(ar['rules']).count { |r| r.is_a?(Hash) && r['action'] == 'copy_to_pipeline' } > 1
+      details << 'Only one copy destination is supported per stage'
+    end
     Array(ar['rules']).each_with_index { |rule, index| details.concat(rule_errors(rule, index)) }
 
     details
@@ -267,9 +270,24 @@ class Api::V1::PipelineStagesController < Api::V1::BaseController
                 "must be one of: #{Pipelines::StageAutomationService::SUPPORTED_ACTIONS.join(', ')}"
     end
 
+    if trigger == 'stage_entered' || action == 'copy_to_pipeline'
+      errors.concat(copy_rule_errors(r, index))
+    end
     errors.concat(scalar_rule_field_errors(r, index))
     errors.concat(inactivity_trigger_value_errors(r[:trigger_value], index)) if trigger == 'inactivity'
     errors
+  end
+
+  def copy_rule_errors(rule, index)
+    prefix = "automation_rules.rules[#{index}]"
+    unless rule[:trigger] == 'stage_entered' && rule[:action] == 'copy_to_pipeline'
+      return ["#{prefix} requires stage_entered with copy_to_pipeline"]
+    end
+
+    stage = Pipelines::CopyOnStageEntry.destination(rule[:action_value], @pipeline.id)
+    return [] if stage && stage.pipeline_id != @pipeline.id && policy(stage.pipeline).update_items?
+
+    ["#{prefix} requires an accessible stage in another active pipeline"]
   end
 
   # These were cut to length on the way in: a 300-character follow-up answered 200 with 255

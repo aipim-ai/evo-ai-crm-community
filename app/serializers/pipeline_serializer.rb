@@ -10,6 +10,24 @@
 module PipelineSerializer
   extend self
 
+  # Resolve both directions in one query. A link must not reveal a private board.
+  def linked_cards(items)
+    return {} if items.empty?
+
+    sources = items.filter_map(&:copy_source_id)
+    children = items.group_by(&:copy_source_id)
+    related = PipelineItem.where(copy_source_id: items.map(&:id)).or(PipelineItem.where(id: sources))
+    links = Hash.new { |hash, key| hash[key] = [] }
+    related.where(pipeline_id: Pipeline.accessible_by(Current.user).select(:id)).joins(:pipeline)
+           .pluck(:id, :copy_source_id, :pipeline_id, 'pipelines.name', :completed_at)
+           .each do |id, source_id, pipeline_id, name, completed_at|
+      card = { id: id, pipeline_id: pipeline_id, name: name, completed: completed_at.present? }
+      links[source_id] << card if source_id
+      children[id]&.each { |child| links[child.id] << card }
+    end
+    links
+  end
+
   # Serialize single Pipeline
   #
   # @param pipeline [Pipeline] Pipeline to serialize
@@ -68,6 +86,7 @@ module PipelineSerializer
                              task_counts_by_item || PipelineItemSerializer.task_counts_for(active_items)
                            end
 
+        links = linked_cards(active_items)
         serialized_items = active_items.map do |item|
           PipelineItemSerializer.serialize(
             item,
@@ -78,7 +97,7 @@ module PipelineSerializer
             labels_by_title: labels_by_title,
             labels_by_id: labels_by_id,
             task_counts_by_item: item_task_counts
-          )
+          ).merge(linked_cards: links.fetch(item.id, []))
         end
 
         # Group items by stage_id for efficient lookup

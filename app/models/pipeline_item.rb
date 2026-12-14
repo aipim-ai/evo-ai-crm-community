@@ -85,16 +85,27 @@ class PipelineItem < ApplicationRecord
   scope :active, -> { where(completed_at: nil) }
   scope :completed, -> { where.not(completed_at: nil) }
 
-  def move_to_stage(new_stage, _moved_by = nil)
+  def move_to_stage(new_stage, _moved_by = nil, notes: nil)
     return false if new_stage.pipeline != pipeline
 
     pipeline_stage
     self.pipeline_stage = new_stage
-
+    self.notes = notes if notes.present?
     save!
+    record_movement_notes(notes) if notes.present?
 
     # The movement will be created automatically by the after_update callback
     true
+  end
+
+  # Preserve the creation record when a seller edits the card's observations.
+  def record_movement_notes(text)
+    movement = stage_movements.order(:created_at).last
+    if movement.nil?
+      stage_movements.create!(to_stage: pipeline_stage, moved_by: Current.user, movement_type: :manual, notes: text)
+    elsif !movement.linked_item_id
+      movement.update!(notes: text)
+    end
   end
 
   def days_in_pipeline
@@ -326,9 +337,16 @@ class PipelineItem < ApplicationRecord
       from_stage: nil,
       to_stage: pipeline_stage,
       moved_by: assigned_by,
-      movement_type: 'system',
-      notes: lead? ? 'Lead added to pipeline' : 'Conversation added to pipeline'
+      movement_type: copy_source_id ? 'automated' : 'system',
+      linked_item_id: copy_source_id,
+      notes: entry_notes
     )
+  end
+
+  def entry_notes
+    return "Card criado automaticamente a partir do card ##{copy_source_id}" if copy_source_id
+
+    lead? ? 'Lead added to pipeline' : 'Conversation added to pipeline'
   end
 
   def create_stage_change_movement
@@ -345,10 +363,13 @@ class PipelineItem < ApplicationRecord
     cross_pipeline_change = old_stage && old_stage.pipeline_id != pipeline_stage.pipeline_id
 
     unless cross_pipeline_change
+      copy = Pipelines::CopyOnStageEntry.new(self).perform
       stage_movements.create!(
         from_stage: old_stage,
         to_stage: pipeline_stage,
         moved_by: Current.user,
+        linked_item_id: copy&.id,
+        notes: copy ? "Card ##{copy.id} criado automaticamente" : nil,
         movement_type: 'manual'
       )
     end

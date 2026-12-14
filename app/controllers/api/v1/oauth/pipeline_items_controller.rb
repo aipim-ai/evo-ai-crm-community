@@ -27,15 +27,7 @@ class Api::V1::Oauth::PipelineItemsController < Api::V1::PipelineItemsController
       return
     end
 
-    notes = params[:notes]
-
-    if @pipeline_item.move_to_stage(new_stage, Current.user)
-      # Add notes to the latest movement if provided
-      if notes.present?
-        latest_movement = @pipeline_item.stage_movements.last
-        latest_movement.update!(notes: notes)
-      end
-
+    if @pipeline_item.move_to_stage(new_stage, Current.user, notes: params[:notes])
       # Update conversation timestamp to ensure frontend gets the update (only for deals, not leads)
       if @pipeline_item.conversation.present?
         @pipeline_item.conversation.touch
@@ -72,12 +64,8 @@ class Api::V1::Oauth::PipelineItemsController < Api::V1::PipelineItemsController
     ActiveRecord::Base.transaction do
       conversation_ids.each do |conversation_id|
         pipeline_item = @pipeline.pipeline_items.find(conversation_id)
-        next unless pipeline_item.move_to_stage(new_stage, Current.user)
+        next unless pipeline_item.move_to_stage(new_stage, Current.user, notes: notes)
 
-        if notes.present?
-          latest_movement = pipeline_item.stage_movements.last
-          latest_movement.update!(notes: notes)
-        end
         moved_count += 1
       end
     end
