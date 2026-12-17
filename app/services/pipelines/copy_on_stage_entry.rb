@@ -28,8 +28,10 @@ module Pipelines
       return if PipelineItem.exists?(copy_source_id: @source.id, copy_destination_id: target_id)
 
       stage = self.class.destination(rule['action_value'], @source.pipeline_id)
-      unless stage && stage.pipeline_id != @source.pipeline_id && writable?(stage.pipeline)
-        @source.errors.add(:base, 'Destino da cópia indisponível ou sem permissão de escrita')
+      reason = blocked_reason(stage, target_id)
+      if reason
+        @source.errors.add(:base, "A etapa \"#{@source.pipeline_stage.name}\" cria uma cópia do card em #{reason}. " \
+                                  'Ajuste a regra de cópia da etapa ou peça acesso ao pipeline de destino.')
         raise ActiveRecord::RecordInvalid, @source
       end
 
@@ -37,6 +39,19 @@ module Pipelines
     end
 
     private
+
+    # Says which part of the copy rule blocked the move, so the seller is not left with a bare 422.
+    def blocked_reason(stage, target_id)
+      if stage.nil? || stage.pipeline_id == @source.pipeline_id
+        pipeline = Pipeline.find_by(id: target_id)
+        return "\"#{pipeline.name}\", mas esse pipeline está arquivado" if pipeline && !pipeline.is_active
+
+        return 'uma etapa de destino que não existe mais'
+      end
+      return if writable?(stage.pipeline)
+
+      "\"#{stage.pipeline.name}\", mas você não tem permissão de escrita nesse pipeline"
+    end
 
     def writable?(pipeline)
       return true unless Current.user

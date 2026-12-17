@@ -26,3 +26,4 @@ pipeline_items contacts                      # cleanup: PipelineItem.where(conta
 contact_companies contacts                   # Contact has_many :contact_companies, dependent: :destroy
 pipeline_tasks pipeline_items                # PipelineItem has_many :tasks, class_name: 'PipelineTask', dependent: :destroy
 stage_movements pipeline_items               # PipelineItem has_many :stage_movements, dependent: :destroy
+pipeline_items pipeline_items                # copy_source_id: on_delete: :nullify, Postgres clears the link on the copy when its source is deleted

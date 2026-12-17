@@ -137,16 +137,26 @@ class Api::V1::PipelineStagesController < Api::V1::BaseController
     from_stage = @pipeline.pipeline_stages.find(params[:from_stage_id])
     to_stage = @pipeline.pipeline_stages.find(params[:to_stage_id])
 
+    moved_count = 0
+    # Each move runs the stage-entry rules, so a copy rule on to_stage copies every card
+    # and one blocked copy rolls the whole batch back.
     ActiveRecord::Base.transaction do
       from_stage.pipeline_items.find_each do |pipeline_item|
         pipeline_item.move_to_stage(to_stage, Current.user)
+        moved_count += 1
       end
     end
 
-    moved_count = from_stage.pipeline_items.count
     success_response(
       data: { moved_count: moved_count },
       message: "#{moved_count} conversations moved successfully"
+    )
+  rescue ActiveRecord::RecordInvalid => e
+    error_response(
+      ApiErrorCodes::VALIDATION_ERROR,
+      e.record.errors.full_messages.to_sentence,
+      details: e.message,
+      status: :unprocessable_entity
     )
   rescue StandardError => e
     error_response(

@@ -94,9 +94,20 @@ RSpec.describe Pipelines::CopyOnStageEntry do
     end.to raise_error(ActiveRecord::RecordNotUnique)
   end
 
-  it 'rolls back if the target is archived' do
+  it 'rolls back if the target is archived and names the rule that blocked the move' do
     destination.update!(is_active: false)
-    expect { card.move_to_stage(identified) }.to raise_error(ActiveRecord::RecordInvalid)
+    expect { card.move_to_stage(identified) }
+      .to raise_error(ActiveRecord::RecordInvalid, /Projeto identificado.*Projetos.*arquivado/)
     expect(card.reload.pipeline_stage).to eq(initial)
+  end
+
+  it 'rolls back if the seller cannot write to the target and says so' do
+    allow_any_instance_of(PipelinePolicy).to receive(:update_items?).and_return(false)
+    Current.user = seller
+    expect { card.move_to_stage(identified) }
+      .to raise_error(ActiveRecord::RecordInvalid, /Projetos.*permissão de escrita/)
+    expect(card.reload.pipeline_stage).to eq(initial)
+  ensure
+    Current.reset
   end
 end

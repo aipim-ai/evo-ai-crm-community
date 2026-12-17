@@ -106,6 +106,40 @@ RSpec.describe 'Pipeline stage automation, end to end', type: :request do
         expect(response).to have_http_status(:unprocessable_entity)
       end
     end
+
+    context 'when a bulk move lands cards on a copy stage' do
+      let(:initial) { pipeline.pipeline_stages.create!(name: 'Start', position: 1) }
+      let(:identified) { pipeline.pipeline_stages.create!(name: 'Identified', position: 2) }
+      let!(:cards) do
+        %w[a b].map do |name|
+          contact = Contact.create!(name: name, email: "bulk-#{name}@example.com")
+          pipeline.pipeline_items.create!(contact: contact, pipeline_stage: initial, entered_at: Time.current)
+        end
+      end
+
+      before { identified.update!(automation_rules: { 'rules' => [copy_rule.stringify_keys] }) }
+
+      def bulk_move
+        post "#{stages_path}/#{initial.id}/bulk_move_conversations",
+             params: { from_stage_id: initial.id, to_stage_id: identified.id }, headers: headers, as: :json
+      end
+
+      it 'copies every moved card and reports how many moved' do
+        bulk_move
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body.dig('data', 'moved_count')).to eq(2)
+        expect(target.pipeline_items.pluck(:copy_source_id)).to match_array(cards.map(&:id))
+      end
+
+      it 'rolls the whole batch back and names the archived destination' do
+        target.update!(is_active: false)
+        bulk_move
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.parsed_body.dig('error', 'message')).to include('Identified', 'Projects', 'arquivado')
+        expect(cards.map { |card| card.reload.pipeline_stage }).to all(eq(initial))
+        expect(target.pipeline_items).to be_empty
+      end
+    end
   end
 
   describe 'the flow an operator performs building a funnel' do
