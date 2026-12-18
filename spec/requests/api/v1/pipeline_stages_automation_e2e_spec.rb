@@ -230,9 +230,9 @@ RSpec.describe 'Pipeline stage automation, end to end', type: :request do
     end
 
     it 'names the trigger it refused' do
-      update_stage(stage, automation_rules: { rules: [label_rule.merge('trigger' => 'stage_entered')] })
+      update_stage(stage, automation_rules: { rules: [label_rule.merge('trigger' => 'stage_teleported')] })
       expect(response).to have_http_status(:unprocessable_entity)
-      expect(details).to include(a_string_including('trigger "stage_entered" is not supported'))
+      expect(details).to include(a_string_including('trigger "stage_teleported" is not supported'))
       expect_stage_untouched
     end
 
@@ -299,9 +299,9 @@ RSpec.describe 'Pipeline stage automation, end to end', type: :request do
 
     it 'refuses an invalid trigger the same way' do
       stage = pipeline.pipeline_stages.create!(name: 'Lead', position: 1)
-      update_stage_form(stage, automation_rules: { rules: [label_rule.merge('trigger' => 'stage_entered')] })
+      update_stage_form(stage, automation_rules: { rules: [label_rule.merge('trigger' => 'stage_teleported')] })
       expect(response).to have_http_status(:unprocessable_entity)
-      expect(details).to include(a_string_including('trigger "stage_entered" is not supported'))
+      expect(details).to include(a_string_including('trigger "stage_teleported" is not supported'))
     end
 
     # Raw body on purpose: Rails' form encoder flattens a nested list, so only the wire itself
