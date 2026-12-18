@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.1].define(version: 2026_11_30_120000) do
+ActiveRecord::Schema[7.1].define(version: 2026_12_14_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_stat_statements"
   enable_extension "pg_trgm"
@@ -951,6 +951,9 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_30_120000) do
     t.datetime "created_at", precision: nil, null: false
     t.datetime "updated_at", precision: nil, null: false
     t.uuid "contact_id"
+    t.uuid "copy_source_id"
+    t.uuid "copy_destination_id"
+    t.text "notes"
     t.index "(((custom_fields -> 'lead_metadata'::text) ->> 'form_slug'::text))", name: "index_pipeline_items_on_lead_form_slug", where: "(((custom_fields -> 'lead_metadata'::text) ->> 'form_slug'::text) IS NOT NULL)"
     t.index "pipeline_id, (((custom_fields -> 'purchase'::text) ->> 'provider'::text)), (((custom_fields -> 'purchase'::text) ->> 'purchase_id'::text))", name: "index_pipeline_items_on_purchase_identity", unique: true, where: "(((custom_fields -> 'purchase'::text) ->> 'purchase_id'::text) IS NOT NULL)"
     t.index ["contact_id", "pipeline_id"], name: "idx_pipeline_items_active_contact_per_pipeline", unique: true, where: "((conversation_id IS NULL) AND (completed_at IS NULL))"
@@ -959,6 +962,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_30_120000) do
     t.index ["custom_fields"], name: "index_pipeline_items_on_custom_fields", using: :gin
     t.index ["pipeline_id"], name: "index_pipeline_items_on_pipeline_id"
     t.index ["pipeline_stage_id"], name: "index_pipeline_items_on_pipeline_stage_id"
+    t.index ["copy_source_id", "copy_destination_id"], name: "idx_pipeline_item_copy_destination", unique: true, where: "(copy_source_id IS NOT NULL)"
   end
 
   create_table "pipeline_service_definitions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -1259,6 +1263,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_30_120000) do
     t.text "notes"
     t.datetime "created_at", precision: nil, null: false
     t.datetime "updated_at", precision: nil, null: false
+    t.uuid "linked_item_id"
     t.index ["pipeline_item_id"], name: "index_stage_movements_on_pipeline_item_id"
   end
 
@@ -1438,6 +1443,7 @@ ActiveRecord::Schema[7.1].define(version: 2026_11_30_120000) do
   add_foreign_key "pipeline_item_products", "products", on_delete: :restrict
   add_foreign_key "pipeline_items", "contacts"
   add_foreign_key "pipeline_items", "conversations"
+  add_foreign_key "pipeline_items", "pipeline_items", column: "copy_source_id", on_delete: :nullify
   add_foreign_key "pipeline_items", "pipeline_stages"
   add_foreign_key "pipeline_items", "pipelines"
   add_foreign_key "pipeline_service_definitions", "pipelines"

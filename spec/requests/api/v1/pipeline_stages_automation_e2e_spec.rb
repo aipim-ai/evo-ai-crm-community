@@ -75,6 +75,73 @@ RSpec.describe 'Pipeline stage automation, end to end', type: :request do
   def automation_rules = response.parsed_body.dig('data', 'automation_rules')
   def details = response.parsed_body.dig('error', 'details')
 
+  describe 'copying on stage entry' do
+    let(:target) { Pipeline.create!(name: 'Projects', created_by: owner) }
+    let(:needs) { target.pipeline_stages.create!(name: 'Needs', position: 1) }
+    let(:copy_rule) do
+      { trigger: 'stage_entered', action: 'copy_to_pipeline', action_value: "#{target.id}:#{needs.id}" }
+    end
+
+    it 'persists the rule alongside existing rules and copies a contact when moved' do
+      initial = pipeline.pipeline_stages.create!(name: 'Start', position: 1)
+      identified = pipeline.pipeline_stages.create!(name: 'Identified', position: 2)
+      update_stage(identified, automation_rules: { rules: [label_rule, copy_rule] })
+      expect(response).to have_http_status(:ok)
+      expect(identified.reload.automation_rules['rules'].last).to include(copy_rule.stringify_keys)
+
+      contact = Contact.create!(name: 'TESTE', email: 'copy@example.com')
+      card = pipeline.pipeline_items.create!(contact: contact, pipeline_stage: initial, entered_at: Time.current)
+      patch "/api/v1/pipelines/#{pipeline.id}/pipeline_items/#{card.id}",
+            params: { pipeline_stage_id: identified.id, notes: 'TESTE', custom_fields: { company: 'JT&F' } },
+            headers: headers, as: :json
+      expect(response).to have_http_status(:ok)
+      expect(target.pipeline_items.sole).to have_attributes(copy_source_id: card.id, notes: 'TESTE',
+                                                           custom_fields: { 'company' => 'JT&F' })
+    end
+
+    it 'rejects incompatible triggers and incomplete or duplicate destinations' do
+      [[copy_rule.merge(trigger: 'label_added')], [copy_rule.merge(action_value: target.id)],
+       [copy_rule, copy_rule], [copy_rule.merge(action: 'move_to_pipeline')]].each do |rules|
+        create_stage(name: 'Invalid', automation_rules: { rules: rules })
+        expect(response).to have_http_status(:unprocessable_entity)
+      end
+    end
+
+    context 'when a bulk move lands cards on a copy stage' do
+      let(:initial) { pipeline.pipeline_stages.create!(name: 'Start', position: 1) }
+      let(:identified) { pipeline.pipeline_stages.create!(name: 'Identified', position: 2) }
+      let!(:cards) do
+        %w[a b].map do |name|
+          contact = Contact.create!(name: name, email: "bulk-#{name}@example.com")
+          pipeline.pipeline_items.create!(contact: contact, pipeline_stage: initial, entered_at: Time.current)
+        end
+      end
+
+      before { identified.update!(automation_rules: { 'rules' => [copy_rule.stringify_keys] }) }
+
+      def bulk_move
+        post "#{stages_path}/#{initial.id}/bulk_move_conversations",
+             params: { from_stage_id: initial.id, to_stage_id: identified.id }, headers: headers, as: :json
+      end
+
+      it 'copies every moved card and reports how many moved' do
+        bulk_move
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body.dig('data', 'moved_count')).to eq(2)
+        expect(target.pipeline_items.pluck(:copy_source_id)).to match_array(cards.map(&:id))
+      end
+
+      it 'rolls the whole batch back and names the archived destination' do
+        target.update!(is_active: false)
+        bulk_move
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(response.parsed_body.dig('error', 'message')).to include('Identified', 'Projects', 'arquivado')
+        expect(cards.map { |card| card.reload.pipeline_stage }).to all(eq(initial))
+        expect(target.pipeline_items).to be_empty
+      end
+    end
+  end
+
   describe 'the flow an operator performs building a funnel' do
     it 'carries the description and the rules across a whole edit session' do
       create_stage(name: 'Lead', color: '#60A5FA',
@@ -163,9 +230,9 @@ RSpec.describe 'Pipeline stage automation, end to end', type: :request do
     end
 
     it 'names the trigger it refused' do
-      update_stage(stage, automation_rules: { rules: [label_rule.merge('trigger' => 'stage_entered')] })
+      update_stage(stage, automation_rules: { rules: [label_rule.merge('trigger' => 'stage_teleported')] })
       expect(response).to have_http_status(:unprocessable_entity)
-      expect(details).to include(a_string_including('trigger "stage_entered" is not supported'))
+      expect(details).to include(a_string_including('trigger "stage_teleported" is not supported'))
       expect_stage_untouched
     end
 
@@ -232,9 +299,9 @@ RSpec.describe 'Pipeline stage automation, end to end', type: :request do
 
     it 'refuses an invalid trigger the same way' do
       stage = pipeline.pipeline_stages.create!(name: 'Lead', position: 1)
-      update_stage_form(stage, automation_rules: { rules: [label_rule.merge('trigger' => 'stage_entered')] })
+      update_stage_form(stage, automation_rules: { rules: [label_rule.merge('trigger' => 'stage_teleported')] })
       expect(response).to have_http_status(:unprocessable_entity)
-      expect(details).to include(a_string_including('trigger "stage_entered" is not supported'))
+      expect(details).to include(a_string_including('trigger "stage_teleported" is not supported'))
     end
 
     # Raw body on purpose: Rails' form encoder flattens a nested list, so only the wire itself

@@ -134,10 +134,9 @@ class Pipelines::ConversationService
 
   def execute_stage_move(pipeline_item, new_stage, notes)
     old_stage = pipeline_item.pipeline_stage
-    success = pipeline_item.move_to_stage(new_stage, @user)
+    success = pipeline_item.move_to_stage(new_stage, @user, notes: notes)
 
     if success
-      add_notes_to_movement(pipeline_item, notes) if notes.present?
       notify_conversation_moved(pipeline_item, old_stage, new_stage)
       execute_stage_automation(pipeline_item, new_stage)
     end
@@ -146,11 +145,6 @@ class Pipelines::ConversationService
   rescue StandardError => e
     Rails.logger.error "Failed to move conversation in pipeline: #{e.message}"
     false
-  end
-
-  def add_notes_to_movement(pipeline_item, notes)
-    latest_movement = pipeline_item.stage_movements.last
-    latest_movement.update!(notes: notes)
   end
 
   def record_cross_pipeline_movement(pipeline_item, old_stage, target_stage)

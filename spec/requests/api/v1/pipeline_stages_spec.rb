@@ -180,7 +180,7 @@ RSpec.describe Api::V1::PipelineStagesController, type: :controller do
             id: stage.id,
             pipeline_stage: {
               automation_rules: {
-                rules: [{ 'trigger' => 'stage_entered', 'action' => 'apply_label', 'action_value' => 'x' }]
+                rules: [{ 'trigger' => 'stage_teleported', 'action' => 'apply_label', 'action_value' => 'x' }]
               }
             }
           },
@@ -188,7 +188,7 @@ RSpec.describe Api::V1::PipelineStagesController, type: :controller do
 
       expect(response).to have_http_status(:unprocessable_entity)
       expect(JSON.parse(response.body).dig('error', 'details')).to include(
-        a_string_including('trigger "stage_entered" is not supported')
+        a_string_including('trigger "stage_teleported" is not supported')
       )
       expect(stage.reload.automation_rules['rules']).to be_nil
     end

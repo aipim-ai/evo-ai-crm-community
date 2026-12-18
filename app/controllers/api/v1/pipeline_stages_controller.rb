@@ -137,16 +137,26 @@ class Api::V1::PipelineStagesController < Api::V1::BaseController
     from_stage = @pipeline.pipeline_stages.find(params[:from_stage_id])
     to_stage = @pipeline.pipeline_stages.find(params[:to_stage_id])
 
+    moved_count = 0
+    # Each move runs the stage-entry rules, so a copy rule on to_stage copies every card
+    # and one blocked copy rolls the whole batch back.
     ActiveRecord::Base.transaction do
       from_stage.pipeline_items.find_each do |pipeline_item|
         pipeline_item.move_to_stage(to_stage, Current.user)
+        moved_count += 1
       end
     end
 
-    moved_count = from_stage.pipeline_items.count
     success_response(
       data: { moved_count: moved_count },
       message: "#{moved_count} conversations moved successfully"
+    )
+  rescue ActiveRecord::RecordInvalid => e
+    error_response(
+      ApiErrorCodes::VALIDATION_ERROR,
+      e.record.errors.full_messages.to_sentence,
+      details: e.message,
+      status: :unprocessable_entity
     )
   rescue StandardError => e
     error_response(
@@ -242,6 +252,9 @@ class Api::V1::PipelineStagesController < Api::V1::BaseController
     # on them — a 500 out of the guard whose whole job is to answer 422.
     return details << 'automation_rules.rules must be an array' if ar.key?('rules') && !ar['rules'].is_a?(Array)
 
+    if Array(ar['rules']).count { |r| r.is_a?(Hash) && r['action'] == 'copy_to_pipeline' } > 1
+      details << 'Only one copy destination is supported per stage'
+    end
     Array(ar['rules']).each_with_index { |rule, index| details.concat(rule_errors(rule, index)) }
 
     details
@@ -267,9 +280,24 @@ class Api::V1::PipelineStagesController < Api::V1::BaseController
                 "must be one of: #{Pipelines::StageAutomationService::SUPPORTED_ACTIONS.join(', ')}"
     end
 
+    if trigger == 'stage_entered' || action == 'copy_to_pipeline'
+      errors.concat(copy_rule_errors(r, index))
+    end
     errors.concat(scalar_rule_field_errors(r, index))
     errors.concat(inactivity_trigger_value_errors(r[:trigger_value], index)) if trigger == 'inactivity'
     errors
+  end
+
+  def copy_rule_errors(rule, index)
+    prefix = "automation_rules.rules[#{index}]"
+    unless rule[:trigger] == 'stage_entered' && rule[:action] == 'copy_to_pipeline'
+      return ["#{prefix} requires stage_entered with copy_to_pipeline"]
+    end
+
+    stage = Pipelines::CopyOnStageEntry.destination(rule[:action_value], @pipeline.id)
+    return [] if stage && stage.pipeline_id != @pipeline.id && policy(stage.pipeline).update_items?
+
+    ["#{prefix} requires an accessible stage in another active pipeline"]
   end
 
   # These were cut to length on the way in: a 300-character follow-up answered 200 with 255

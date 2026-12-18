@@ -4,9 +4,9 @@ class Pipelines::StageAutomationService
   # `inactivity` is accepted at save-time (controller validates against this
   # list) but is NOT fired here — it is time-based and handled by
   # Pipelines::StageInactivityActionsService. The event path skips it.
-  SUPPORTED_TRIGGERS = %w[label_added conversation_status_changed custom_attribute_updated inactivity].freeze
+  SUPPORTED_TRIGGERS = %w[label_added conversation_status_changed custom_attribute_updated inactivity stage_entered].freeze
   SUPPORTED_ACTIONS  = %w[
-    move_to_stage move_to_pipeline assign_agent apply_label
+    move_to_stage move_to_pipeline copy_to_pipeline assign_agent apply_label
     send_ai_message send_direct_message send_template finalize
   ].freeze
   INACTIVITY_TRIGGER = 'inactivity'.freeze
@@ -36,7 +36,7 @@ class Pipelines::StageAutomationService
     rules.each do |rule|
       rule = rule.with_indifferent_access
       next unless SUPPORTED_TRIGGERS.include?(rule[:trigger])
-      next if rule[:trigger] == INACTIVITY_TRIGGER # time-based; fired elsewhere
+      next if [INACTIVITY_TRIGGER, Pipelines::CopyOnStageEntry::TRIGGER].include?(rule[:trigger])
       next unless rule_matches?(rule)
 
       execute_action(rule, pipeline_item)

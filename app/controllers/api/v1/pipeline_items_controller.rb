@@ -135,6 +135,7 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
       contact: contact,
       pipeline_stage: pipeline_stage,
       assigned_by: Current.user,
+      notes: params[:notes].presence,
       custom_fields: params[:custom_fields] || {}
     )
 
@@ -184,39 +185,8 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
   # rubocop:disable Metrics/MethodLength, Metrics/AbcSize, Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
   def update
     new_stage_id = params[:pipeline_stage_id]
-    stage_changed = false
-    wrote_anything = false
-
-    if new_stage_id.present? && new_stage_id.to_s != @pipeline_item.pipeline_stage_id.to_s
-      new_stage = @pipeline.pipeline_stages.find(new_stage_id)
-
-      unless @pipeline_item.move_to_stage(new_stage, Current.user)
-        return error_response(
-          ApiErrorCodes::OPERATION_FAILED,
-          'Failed to move item to new stage',
-          status: :unprocessable_entity
-        )
-      end
-
-      stage_changed = true
-      wrote_anything = true
-    end
-
-    if params[:custom_fields].present?
-      @pipeline_item.update!(custom_fields: params[:custom_fields])
-      wrote_anything = true
-    end
-
-    # Notes persist regardless of stage change: attach to the latest movement,
-    # creating one if the item has none yet (mirrors #update_conversation).
-    if params[:notes].present?
-      persist_notes(params[:notes])
-      wrote_anything = true
-    end
-
-    # Nothing changed → don't lie with "updated successfully". Signal an explicit
-    # no-op so journey/automation callers can tell a real write from an inert call.
-    unless wrote_anything
+    stage_changed = new_stage_id.present? && new_stage_id.to_s != @pipeline_item.pipeline_stage_id.to_s
+    unless stage_changed || params[:custom_fields].present? || params[:notes].present?
       return error_response(
         ApiErrorCodes::BUSINESS_RULE_VIOLATION,
         'No changes provided; nothing was updated',
@@ -224,6 +194,7 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
       )
     end
 
+    save_card_changes(stage_changed ? new_stage_id : nil)
     dispatch_conversation_updated_event(@pipeline_item.conversation) if stage_changed
 
     success_response(
@@ -252,41 +223,7 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
   # It IS a card write, so it must keep the name the route/WRITE_ACTIONS/
   # set_pipeline_item all reference, or it silently falls to :view? read-level.
   def update_conversation
-    # Handle stage change
-    if params[:stage_id].present?
-      new_stage = @pipeline.pipeline_stages.find(params[:stage_id])
-
-      # Move to new stage if different
-      if @pipeline_item.pipeline_stage_id != new_stage.id && !@pipeline_item.move_to_stage(new_stage, Current.user)
-        return error_response(
-          ApiErrorCodes::OPERATION_FAILED,
-          'Failed to move conversation to new stage',
-          status: :unprocessable_entity
-        )
-      end
-    end
-
-    # Update custom fields and notes
-    update_params = {}
-    update_params[:custom_fields] = params[:custom_fields] if params[:custom_fields].present?
-
-    @pipeline_item.update!(update_params) if update_params.any?
-
-    # Add notes to the latest movement if provided
-    if params[:notes].present?
-      latest_movement = @pipeline_item.stage_movements.last
-      if latest_movement
-        latest_movement.update!(notes: params[:notes])
-      else
-        # Create a movement if none exists (shouldn't happen normally)
-        @pipeline_item.stage_movements.create!(
-          to_stage: @pipeline_item.pipeline_stage,
-          moved_by: Current.user,
-          movement_type: :manual,
-          notes: params[:notes]
-        )
-      end
-    end
+    save_card_changes(params[:stage_id])
 
     dispatch_conversation_updated_event(@pipeline_item.conversation)
 
@@ -362,15 +299,7 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
       )
     end
 
-    notes = params[:notes]
-
-    if @pipeline_item.move_to_stage(new_stage, Current.user)
-      # Add notes to the latest movement if provided
-      if notes.present?
-        latest_movement = @pipeline_item.stage_movements.last
-        latest_movement.update!(notes: notes)
-      end
-
+    if @pipeline_item.move_to_stage(new_stage, Current.user, notes: params[:notes])
       dispatch_conversation_updated_event(@pipeline_item.conversation)
 
       success_response(
@@ -384,6 +313,8 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
         status: :unprocessable_entity
       )
     end
+  rescue ActiveRecord::RecordInvalid => e
+    error_response(ApiErrorCodes::VALIDATION_ERROR, e.message, status: :unprocessable_entity)
   end
   # rubocop:enable Metrics/MethodLength
 
@@ -413,12 +344,8 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
     ActiveRecord::Base.transaction do
       conversation_ids.each do |conversation_id|
         pipeline_item = @pipeline.pipeline_items.find(conversation_id)
-        next unless pipeline_item.move_to_stage(new_stage, Current.user)
+        next unless pipeline_item.move_to_stage(new_stage, Current.user, notes: notes)
 
-        if notes.present?
-          latest_movement = pipeline_item.stage_movements.last
-          latest_movement.update!(notes: notes)
-        end
         moved_count += 1
       end
     end
@@ -581,23 +508,13 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
     authorize source_pipeline, :update_items?
   end
 
-  # Attaches notes to the most recent stage_movement so a journey/manual note
-  # persists even when the stage didn't change. If the item somehow has no
-  # movement yet, create a manual one carrying the note (mirrors the
-  # #update_conversation fallback) so the note is never silently dropped.
-  def persist_notes(notes)
-    latest_movement = @pipeline_item.stage_movements.order(:created_at).last
-
-    if latest_movement
-      latest_movement.update!(notes: notes)
-    else
-      @pipeline_item.stage_movements.create!(
-        to_stage: @pipeline_item.pipeline_stage,
-        moved_by: Current.user,
-        movement_type: :manual,
-        notes: notes
-      )
-    end
+  # Save the full edit before stage callbacks take a snapshot for Projects.
+  def save_card_changes(stage_id)
+    @pipeline_item.pipeline_stage = @pipeline.pipeline_stages.find(stage_id) if stage_id.present?
+    @pipeline_item.custom_fields = params[:custom_fields] if params[:custom_fields].present?
+    @pipeline_item.notes = params[:notes] if params[:notes].present? || (params.key?(:notes) && !@pipeline_item.notes.nil?)
+    @pipeline_item.save!
+    @pipeline_item.record_movement_notes(params[:notes]) if params[:notes].present?
   end
 
   def dispatch_conversation_updated_event(conversation)
@@ -633,7 +550,7 @@ class Api::V1::PipelineItemsController < Api::V1::BaseController
     # For destroy and move_to_stage actions, try to find by conversation_id first, then by pipeline_item id
     if %w[destroy move_to_stage update_conversation].include?(action_name)
       # First try to find by conversation display_id
-      conversation = Conversation.find_by(display_id: params[:id])
+      conversation = Conversation.find_by(display_id: params[:id]) if params[:id].to_s.match?(/\A\d+\z/)
       @pipeline_item = @pipeline.pipeline_items.find_by(conversation: conversation) if conversation
 
       # If not found, try by conversation id (UUID)
